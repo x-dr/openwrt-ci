@@ -179,7 +179,7 @@ jobs:
         done
 
         echo "===== Package Verification ====="
-        grep -E '^CONFIG_PACKAGE_.*(nikki|mihomo|sing-box|homeproxy|yq|zerotier|netspeedtest|argon|bootstrap|ip-full|kmod-dummy|wireguard|qca-nss|sqm|fullcone|automount|usb)' .config || true
+        grep -E '^CONFIG_PACKAGE_.*(nikki|mihomo|sing-box|homeproxy|yq|zerotier|netspeedtest|netdash|nlbwmon|maofan|argon|bootstrap|ip-full|kmod-dummy|wireguard|qca-nss|sqm|fullcone|automount|usb)' .config || true
         for pkg in \
           kmod-ath11k kmod-ath11k-ahb \
           kmod-qca-nss-dp kmod-qca-nss-drv kmod-qca-nss-ecm \
@@ -190,7 +190,7 @@ jobs:
           nikki mihomo-meta luci-app-nikki luci-i18n-nikki-zh-cn yq ip-full \
           kmod-inet-diag kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-dummy \
           kmod-wireguard wireguard-tools luci-proto-wireguard \
-          luci-theme-bootstrap \
+          luci-theme-bootstrap luci-app-netdash \
           luci-app-sqm sqm-scripts kmod-sched-cake \
           luci-app-ttyd ttyd \
           luci-app-ddns ddns-scripts \
@@ -209,6 +209,7 @@ jobs:
           zerotier luci-app-zerotier luci-i18n-zerotier-zh-cn \
           luci-app-netspeedtest speedtest-cli \
           luci-theme-argon luci-app-argon-config luci-i18n-argon-config-zh-cn \
+          luci-theme-maofan luci-app-maofan nlbwmon luci-app-nlbwmon \
           iptables-mod-fullconenat kmod-ipt-fullconenat \
           kmod-qca-nss-drv-eogremgr kmod-qca-nss-drv-gre \
           kmod-qca-nss-drv-l2tpv2 kmod-qca-nss-drv-lag-mgr kmod-qca-nss-drv-map-t \

@@ -8,6 +8,13 @@ rm -rf package/new/custom \
        package/feeds/*/luci-app-netspeedtest \
        package/feeds/*/speedtest-cli
 
+# Add luci-app-netdash (main branch)
+rm -rf package/luci-app-netdash \
+       package/feeds/*/luci-app-netdash \
+       feeds/*/luci-app-netdash \
+       feeds/*/*/luci-app-netdash
+git clone --depth=1 -b main https://github.com/x-dr/luci-app-netdash.git package/luci-app-netdash
+
 # Add official Nikki feed (see 360V6-HomeProxy-Nikki-Analysis.md §8.2)
 NIKKI_FEED='src-git nikki https://github.com/nikkinikki-org/OpenWrt-nikki.git;main'
 grep -q '^src-git nikki ' feeds.conf.default || echo "$NIKKI_FEED" >> feeds.conf.default

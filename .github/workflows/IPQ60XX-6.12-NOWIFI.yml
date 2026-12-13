@@ -102,6 +102,10 @@ jobs:
       run: |
         cd "$OPENWRT_PATH"
         make defconfig
+        if ! grep -qx 'CONFIG_PACKAGE_luci-app-netdash=y' .config; then
+          echo "Error: required package luci-app-netdash was not selected after make defconfig" >&2
+          exit 1
+        fi
         make download -j8
         if [ -n "$(find dl -type f -size -1024c)" ]; then
           find dl -type f -size -1024c -exec ls -l {} \; -delete
