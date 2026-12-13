@@ -2,6 +2,12 @@ name: 360V6-IPQ60XX-6.12-WIFI
 
 on:
   workflow_dispatch:
+    inputs:
+      repo_commit:
+        description: '可选：固定 LibWrt 源码 Commit SHA（留空则拉取分支最新）'
+        required: false
+        default: ''
+        type: string
 
 env:
   REPO_URL: https://github.com/LiBwrt/LibWrt.git
@@ -57,10 +63,25 @@ jobs:
       uses: actions/checkout@v7.0.1
 
     - name: Clone Source Code(克隆源代码)
+      env:
+        REPO_COMMIT: ${{ inputs.repo_commit }}
       run: |
         df -hT "$GITHUB_WORKSPACE"
-        git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
-        cd openwrt
+        if [ -n "$REPO_COMMIT" ]; then
+          echo "Cloning pinned commit: $REPO_COMMIT"
+          git init openwrt
+          cd openwrt
+          git remote add origin "$REPO_URL"
+          if git fetch --depth 1 origin "$REPO_COMMIT"; then
+            git checkout --detach FETCH_HEAD
+          else
+            git fetch --filter=blob:none origin "$REPO_BRANCH"
+            git checkout --detach "$REPO_COMMIT"
+          fi
+        else
+          git clone --depth 1 -b "$REPO_BRANCH" "$REPO_URL" openwrt
+          cd openwrt
+        fi
         echo "OPENWRT_PATH=$PWD" >> "$GITHUB_ENV"
         VERSION_INFO=$(git show -s --date=short --format="作者: %an<br/>时间: %cd<br/>内容: %s<br/>hash: %H")
         echo "VERSION_INFO=$VERSION_INFO" >> "$GITHUB_ENV"
@@ -103,34 +124,111 @@ jobs:
       run: |
         cd "$OPENWRT_PATH"
         make defconfig
+        echo "===== Target Device Check ====="
         grep -E '^CONFIG_TARGET_(qualcommax_ipq60xx_DEVICE_|MULTI_PROFILE)' .config || true
-        if ! grep -q "^CONFIG_TARGET_qualcommax_ipq60xx_DEVICE_${DEVICE_PROFILE}=y$" .config; then
+        if ! grep -qx "CONFIG_TARGET_qualcommax_ipq60xx_DEVICE_${DEVICE_PROFILE}=y" .config; then
           echo "Error: target device ${DEVICE_PROFILE} was not selected after make defconfig" >&2
           exit 1
         fi
-        if grep -q '^CONFIG_TARGET_MULTI_PROFILE=y$' .config; then
+        if grep -qx 'CONFIG_TARGET_MULTI_PROFILE=y' .config; then
           echo "Error: CONFIG_TARGET_MULTI_PROFILE should not be enabled for ${DEVICE_PROFILE} build" >&2
           exit 1
         fi
-        grep -E '^CONFIG_PACKAGE_.*(nikki|mihomo|sing-box|homeproxy|yq|zerotier|netspeedtest|argon|bootstrap|ip-full|kmod-dummy|wireguard)' .config || true
-        for pkg in nikki mihomo-meta luci-app-nikki luci-i18n-nikki-zh-cn yq ip-full \
-                   kmod-inet-diag kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-dummy \
-                   kmod-wireguard wireguard-tools luci-proto-wireguard \
-                   luci-theme-bootstrap; do
-          if ! grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+
+        echo "===== NSS / Memory / Diagnostics / ZRAM / CoreMark Configuration ====="
+        grep -E '^(CONFIG_|# CONFIG_).*(NSS_|ATH11K_|MEM_PROFILE|SLUB_DEBUG|KERNEL_PSI|KERNEL_DEBUG_FS|ZRAM|COREMARK)' .config || true
+        for symbol in \
+          CONFIG_ATH11K_MEM_PROFILE_512M=y \
+          CONFIG_ATH11K_NSS_SUPPORT=y \
+          CONFIG_IPQ_MEM_PROFILE_512=y \
+          CONFIG_KERNEL_IPQ_MEM_PROFILE=512 \
+          CONFIG_NSS_MEM_PROFILE_MEDIUM=y \
+          CONFIG_NSS_FIRMWARE_VERSION_12_2=y \
+          CONFIG_NSS_DRV_SHAPER_ENABLE=y \
+          CONFIG_NSS_DRV_IGS_ENABLE=y \
+          CONFIG_KERNEL_DEBUG_FS=y \
+          CONFIG_KERNEL_SLUB_DEBUG=y \
+          CONFIG_KERNEL_PSI=y \
+          CONFIG_KERNEL_ZRAM_BACKEND_LZO=y \
+          CONFIG_KERNEL_ZRAM_DEF_COMP_LZORLE=y \
+          CONFIG_COREMARK_NUMBER_OF_THREADS=4; do
+          if ! grep -qx "${symbol}" .config; then
+            echo "Error: required config ${symbol} is missing after make defconfig" >&2
+            exit 1
+          fi
+        done
+
+        for symbol in \
+          CONFIG_KERNEL_SLUB_DEBUG_ON \
+          CONFIG_NSS_DRV_GRE_ENABLE \
+          CONFIG_NSS_DRV_L2TP_ENABLE \
+          CONFIG_NSS_DRV_LAG_ENABLE \
+          CONFIG_NSS_DRV_MAPT_ENABLE \
+          CONFIG_NSS_DRV_MATCH_ENABLE \
+          CONFIG_NSS_DRV_MIRROR_ENABLE \
+          CONFIG_NSS_DRV_PPTP_ENABLE \
+          CONFIG_NSS_DRV_PVXLAN_ENABLE \
+          CONFIG_NSS_DRV_TUN6RD_ENABLE \
+          CONFIG_NSS_DRV_TUNIPIP6_ENABLE \
+          CONFIG_NSS_DRV_VXLAN_ENABLE \
+          CONFIG_NSS_DRV_WIFI_MESH_ENABLE; do
+          if grep -qx "${symbol}=y" .config; then
+            echo "Error: disabled config ${symbol}=y is still enabled after make defconfig" >&2
+            exit 1
+          fi
+        done
+
+        echo "===== Package Verification ====="
+        grep -E '^CONFIG_PACKAGE_.*(nikki|mihomo|sing-box|homeproxy|yq|zerotier|netspeedtest|argon|bootstrap|ip-full|kmod-dummy|wireguard|qca-nss|sqm|fullcone|automount|usb)' .config || true
+        for pkg in \
+          kmod-ath11k kmod-ath11k-ahb \
+          kmod-qca-nss-dp kmod-qca-nss-drv kmod-qca-nss-ecm \
+          kmod-qca-nss-drv-bridge-mgr kmod-qca-nss-drv-vlan-mgr kmod-qca-nss-drv-pppoe \
+          kmod-qca-nss-drv-qdisc kmod-qca-nss-drv-igs kmod-nss-ifb \
+          firewall4 kmod-nft-fullcone \
+          kmod-zram zram-swap \
+          nikki mihomo-meta luci-app-nikki luci-i18n-nikki-zh-cn yq ip-full \
+          kmod-inet-diag kmod-nft-socket kmod-nft-tproxy kmod-tun kmod-dummy \
+          kmod-wireguard wireguard-tools luci-proto-wireguard \
+          luci-theme-bootstrap \
+          luci-app-sqm sqm-scripts kmod-sched-cake \
+          luci-app-ttyd ttyd \
+          luci-app-ddns ddns-scripts \
+          luci-app-upnp miniupnpd-nftables \
+          luci-app-wol etherwake \
+          luci-app-vlmcsd vlmcsd \
+          coremark; do
+          if ! grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
             echo "Error: required package ${pkg} was not selected after make defconfig" >&2
             exit 1
           fi
         done
-        for pkg in luci-app-homeproxy luci-i18n-homeproxy-zh-cn sing-box \
-                   zerotier luci-app-zerotier luci-i18n-zerotier-zh-cn \
-                   luci-app-netspeedtest speedtest-cli \
-                   luci-theme-argon luci-app-argon-config luci-i18n-argon-config-zh-cn; do
-          if grep -q "^CONFIG_PACKAGE_${pkg}=y$" .config; then
+
+        for pkg in \
+          luci-app-homeproxy luci-i18n-homeproxy-zh-cn sing-box \
+          zerotier luci-app-zerotier luci-i18n-zerotier-zh-cn \
+          luci-app-netspeedtest speedtest-cli \
+          luci-theme-argon luci-app-argon-config luci-i18n-argon-config-zh-cn \
+          iptables-mod-fullconenat kmod-ipt-fullconenat \
+          kmod-qca-nss-drv-eogremgr kmod-qca-nss-drv-gre \
+          kmod-qca-nss-drv-l2tpv2 kmod-qca-nss-drv-lag-mgr kmod-qca-nss-drv-map-t \
+          kmod-qca-nss-drv-match kmod-qca-nss-drv-mirror \
+          kmod-qca-nss-drv-pptp kmod-qca-nss-drv-tun6rd kmod-qca-nss-drv-tunipip6 \
+          kmod-qca-nss-drv-vxlanmgr kmod-qca-nss-drv-wifi-meshmgr kmod-qca-nss-macsec \
+          6rd kmod-gre kmod-gre6 kmod-ip6-tunnel kmod-l2tp kmod-nat46 kmod-pptp kmod-sit kmod-vxlan \
+          automount ntfs3-mount block-mount \
+          kmod-fs-exfat kmod-fs-exportfs kmod-fs-ntfs3 kmod-fs-vfat kmod-fs-xfs \
+          kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas \
+          kmod-usb-serial kmod-usb-serial-qualcomm kmod-usb-serial-wwan \
+          kmod-usb3 kmod-usb-dwc3 kmod-usb-dwc3-qcom \
+          kmod-usb2 kmod-usb-ehci kmod-usb-ohci kmod-usb-uhci kmod-usb-dwc2 \
+          kmod-ath11k-pci kmod-phy-aquantia; do
+          if grep -qx "CONFIG_PACKAGE_${pkg}=y" .config; then
             echo "Error: removed package ${pkg} is still enabled after make defconfig" >&2
             exit 1
           fi
         done
+
         make download -j8
         if [ -n "$(find dl -type f -size -1024c)" ]; then
           find dl -type f -size -1024c -exec ls -l {} \; -delete
