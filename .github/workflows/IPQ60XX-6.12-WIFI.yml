@@ -115,8 +115,10 @@ jobs:
         echo "$(nproc) thread compile"
         make -j$(nproc) || make -j1 V=s
         echo "status=success" >> "$GITHUB_OUTPUT"
-        echo "DATE=$(date +"%Y-%m-%d %H:%M:%S")" >> "$GITHUB_ENV"
-        echo "FILE_DATE=$(date +"%Y.%m.%d")" >> "$GITHUB_ENV"
+        NOW_EPOCH=$(date +%s)
+        echo "DATE=$(date -d "@$NOW_EPOCH" +"%Y-%m-%d %H:%M:%S")" >> "$GITHUB_ENV"
+        echo "FILE_DATE=$(date -d "@$NOW_EPOCH" +"%Y.%m.%d")" >> "$GITHUB_ENV"
+        echo "RELEASE_TAG=${FIRMWARE_TAG}-$(date -d "@$NOW_EPOCH" +"%Y%m%d-%H%M%S")" >> "$GITHUB_ENV"
 
     - name: Check Space Usage(检查空间使用情况)
       if: (!cancelled())
@@ -155,8 +157,8 @@ jobs:
       uses: ncipollo/release-action@v1.21.0
       with:
         name: R${{ env.DATE }} for ${{ env.FIRMWARE_TAG }}
-        allowUpdates: true
-        tag: ${{ env.FIRMWARE_TAG }}
+        allowUpdates: false
+        tag: ${{ env.RELEASE_TAG }}
         token: ${{ secrets.GITHUB_TOKEN }}
         artifacts: ${{ env.FIRMWARE_PATH }}/*
         body: |
@@ -172,3 +174,9 @@ jobs:
           - 固件内核版本：${{ env.VERSION_KERNEL }}
           - 固件编译前最后一次➦[主源码](${{ env.REPO_URL }})更新记录
           - ${{ env.VERSION_INFO }}
+
+    - name: Cleanup Old Releases(清理旧固件，仅保留最近3个)
+      if: success() && steps.compile.outputs.status == 'success' && env.FIRMWARE_RELEASE == 'true'
+      env:
+        GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      run: python3 "$GITHUB_WORKSPACE/scripts/cleanup-releases.py" --repo "$GITHUB_REPOSITORY" --tag-prefix "$FIRMWARE_TAG" --keep 3
