@@ -49,12 +49,47 @@ jobs:
         sudo -E apt-get -y clean
         sudo timedatectl set-timezone "$TZ"
 
+    - name: Check Disk Layout(检查磁盘布局)
+      id: disk_layout
+      run: |
+        need_combine=false
+        if [ -d /mnt ] && mountpoint -q /mnt && [ "$(stat -c %d /)" != "$(stat -c %d /mnt)" ]; then
+          MNT_FSTYPE=$(findmnt -n -o FSTYPE --target /mnt 2>/dev/null || true)
+          MNT_SIZE_MB=$(df --block-size=1M --output=size /mnt 2>/dev/null | awk 'NR==2 {print $1}')
+          case "$MNT_FSTYPE" in
+            tmpfs|devtmpfs|ramfs|"")
+              ;;
+            *)
+              if [ "${MNT_SIZE_MB:-0}" -ge 2048 ]; then
+                need_combine=true
+              fi
+              ;;
+          esac
+        fi
+        echo "need_combine=${need_combine}" >> "$GITHUB_OUTPUT"
+        if [ "$need_combine" = "true" ]; then
+          echo "Detected separate /mnt disk (${MNT_FSTYPE}, ${MNT_SIZE_MB} MiB); will combine disks."
+        else
+          echo "Single-disk layout detected (/mnt is not a separate disk); skipping disk merge."
+          ROOT_AVAIL_MB=$(df --block-size=1M --output=avail / | awk 'NR==2 {print $1}')
+          if [ "${ROOT_AVAIL_MB:-0}" -lt 51200 ]; then
+            echo "Root free space (${ROOT_AVAIL_MB} MiB) < 50 GiB; cleaning unused preinstalled SDKs..."
+            sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          fi
+          df -hT /
+        fi
+
     - name: Combine Disks(合并磁盘)
+      if: steps.disk_layout.outputs.need_combine == 'true'
       uses: easimon/maximize-build-space@v10
       with:
         swap-size-mb: 1024
         temp-reserve-mb: 100
-        root-reserve-mb: 1024
+        root-reserve-mb: 6144
+        remove-dotnet: true
+        remove-android: true
+        remove-haskell: true
+        remove-codeql: true
 
     - name: Checkout
       uses: actions/checkout@v7.0.1

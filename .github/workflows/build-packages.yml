@@ -15,10 +15,55 @@ jobs:
           - SNAPSHOT
 
     steps:
+      - name: Check Disk Layout
+        id: disk_layout
+        run: |
+          need_combine=false
+          if [ -d /mnt ] && mountpoint -q /mnt && [ "$(stat -c %d /)" != "$(stat -c %d /mnt)" ]; then
+            MNT_FSTYPE=$(findmnt -n -o FSTYPE --target /mnt 2>/dev/null || true)
+            MNT_SIZE_MB=$(df --block-size=1M --output=size /mnt 2>/dev/null | awk 'NR==2 {print $1}')
+            case "$MNT_FSTYPE" in
+              tmpfs|devtmpfs|ramfs|"")
+                ;;
+              *)
+                if [ "${MNT_SIZE_MB:-0}" -ge 2048 ]; then
+                  need_combine=true
+                fi
+                ;;
+            esac
+          fi
+          echo "need_combine=${need_combine}" >> "$GITHUB_OUTPUT"
+          if [ "$need_combine" = "true" ]; then
+            echo "Detected separate /mnt disk (${MNT_FSTYPE}, ${MNT_SIZE_MB} MiB); will combine disks."
+          else
+            echo "Single-disk layout detected (/mnt is not a separate disk); skipping disk merge and configuring swap directly."
+            ROOT_AVAIL_MB=$(df --block-size=1M --output=avail / | awk 'NR==2 {print $1}')
+            if [ "${ROOT_AVAIL_MB:-0}" -lt 51200 ]; then
+              sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+            fi
+            SWAP_TOTAL_MB=$(free -m | awk '/^Swap:/ {print $2}')
+            if [ "${SWAP_TOTAL_MB:-0}" -lt 16384 ]; then
+              sudo swapoff -a || true
+              sudo rm -f /swapfile
+              sudo fallocate -l 16G /swapfile || sudo dd if=/dev/zero of=/swapfile bs=1M count=16384 status=none
+              sudo chmod 600 /swapfile
+              sudo mkswap /swapfile
+              sudo swapon /swapfile
+            fi
+            free -h
+            df -hT /
+          fi
+
       - name: Maximize build space & Add Swap
+        if: steps.disk_layout.outputs.need_combine == 'true'
         uses: easimon/maximize-build-space@v10
         with:
           swap-size-mb: 16384 # 增加 16GB 的 Swap
+          root-reserve-mb: 6144
+          remove-dotnet: true
+          remove-android: true
+          remove-haskell: true
+          remove-codeql: true
 
       - uses: actions/checkout@v7.0.1
         with:
